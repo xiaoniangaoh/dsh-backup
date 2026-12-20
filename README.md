@@ -1,122 +1,124 @@
 # DSH 备份（dsh-backup）
 
-DSH plugin that backs up memory, plugin configuration, installed plugins, and DSH settings. **Local directory is the default target**; exporting an archive, WebDAV, S3, OneDrive, OpenList and GitHub upload are optional extra targets. Includes scheduled cron backups, secret redaction, retention, and a rescue CLI.
+[English](README.en.md) | **简体中文**
 
-> **GitHub upload is optional.** Configure `backend: "github"` (plus `repo`, `branch`, `tokenRef`) only if you want the additional GitHub upload. A local backup needs no account or token.
+DSH 插件，用于备份记忆、插件配置、已安装插件与 DSH 设置。**默认备份到本地目录**；导出压缩包、WebDAV、S3、OneDrive、OpenList 与 GitHub 上传都是可选的附加目标。内置定时 Cron 备份、敏感信息脱敏、保留版本策略与救援 CLI。
 
-> **Warning:** Only back up to a repository you control and treat as private. Backup archives can contain notes and settings. Review the archive before uploading to any shared repository.
+> **GitHub 上传是可选功能。** 仅当你希望额外上传到 GitHub 时，才需要配置 `backend: "github"`（以及 `repo`、`branch`、`tokenRef`）。本地备份不需要任何账号或令牌。
 
-## What it backs up
+> **警告：** 请只备份到你本人可控、且视为私有的仓库。备份归档可能包含笔记与设置。上传到任何共享仓库前，请先检查归档内容。
 
-| Scope | What | Where (under `~/.dsh`) |
-|-------|------|------------------------|
-| `memory` | Notes, records, scenes | `memory/` (runtime models and caches excluded) |
-| `config` | Plugin configuration | `profiles/desktop/cordis.patch.yml` |
-| `plugins` | Installed plugin manifests | `profiles/desktop/package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` |
-| `settings` | DSH settings files | Known settings snapshots under `storages/` and dotfiles |
+## 备份范围
 
-## What is never backed up
+| 范围 | 内容 | 位置（`~/.dsh` 下） |
+|------|------|---------------------|
+| `memory` | 笔记、记录、场景 | `memory/`（排除运行时模型与缓存） |
+| `config` | 插件配置 | `profiles/desktop/cordis.patch.yml` |
+| `plugins` | 已安装插件清单 | `profiles/desktop/package.json`、`package-lock.json`、`pnpm-lock.yaml`、`yarn.lock` |
+| `settings` | DSH 设置文件 | `storages/` 下已知的设置快照与点文件 |
 
-- `.credentials.yaml`, `relay.json`, `relay-device-credentials.json`
-- `.dsh-github-backup/**` (this plugin's own auth/history/config)
+## 永不备份的内容
+
+- `.credentials.yaml`、`relay.json`、`relay-device-credentials.json`
+- `.dsh-github-backup/**`（本插件自己的授权/历史/配置）
 - `.dsh-github-connect/**`
-- `**/auth.json` (anywhere)
-- `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`
-- Runtime/usage files, logs, memory DB `wal`/`shm`
-- Anything matching user `excludePatterns`
+- `**/auth.json`（任意位置）
+- `.env`、`.env.*`、`*.pem`、`*.key`、`id_rsa*`
+- 运行时/用量文件、日志、记忆数据库的 `wal`/`shm`
+- 匹配用户 `excludePatterns` 的任何内容
 
-## Configuration fields
+## 配置字段
 
-| Field | Default | Meaning |
-|-------|---------|---------|
-| `repo` | `""` | `owner/private-repo` for the optional GitHub upload (`backend: "github"`). Not used by other backends. |
-| `branch` | `"main"` | Branch inside the repository (GitHub upload only). |
-| `tokenRef` | `""` | Credential reference name resolved by DSH credentials (e.g. `GH_PAT`, GitHub upload only). Leave empty to fall back to a local auth file. Tokens are never stored in the config. |
-| `scopes` | `["memory","config","plugins","settings"]` | Which scopes to include. |
-| `schedule` | `""` | 5-field cron in local time, e.g. `0 3 * * *`. Empty disables automatic backups. |
-| `retention` | `30` | Keep at most this many recent versions. `0` keeps every version. |
-| `redactSecrets` | `true` | Best-effort redaction of secret-looking values in text snapshots. |
-| `excludePatterns` | `memory/runtime/**`, `memory/models/**`, `*.log` | Glob patterns relative to `~/.dsh` that are never backed up. |
-| `includePatterns` | `[]` | Optional allowlist: when non-empty, only paths matching these globs (relative to `~/.dsh`) are considered for backup (after `excludePatterns` is applied). |
-| `backend` | `"local"` | Backup location: `local` (default), `archive` (export .tar.gz), `webdav`, `s3`, `onedrive`, `openlist`, or `github` (optional upload). |
-| `backendConfig` | `{}` | Non-secret backend options (e.g. `localDir`, `baseUrl`, `bucket`, `driveId`). Secrets go in `*Ref` credential-reference fields — see below. |
-| `pluginName` | `""` | Reserved config field, currently unused (no UI control; kept for config compatibility). |
-| `lfsEnabled` | `false` | When true, files larger than `lfsThreshold` are stored via Git LFS pointers instead of inline. |
-| `lfsThreshold` | `5242880` (5 MiB) | Size in bytes above which a file is stored via Git LFS when `lfsEnabled` is true. |
+| 字段 | 默认值 | 含义 |
+|------|--------|------|
+| `repo` | `""` | 可选的 GitHub 上传目标（`backend: "github"`），形如 `owner/private-repo`。其他后端不使用。 |
+| `branch` | `"main"` | 仓库内分支（仅 GitHub 上传）。 |
+| `tokenRef` | `""` | 由 DSH 凭据解析的引用名称（例如 `GH_PAT`，仅 GitHub 上传）。留空则回退到本地 auth 文件。令牌从不保存在配置里。 |
+| `scopes` | `["memory","config","plugins","settings"]` | 要包含的范围。 |
+| `schedule` | `""` | 5 字段 Cron 表达式，按本地时间，例如 `0 3 * * *`。留空禁用自动备份。 |
+| `retention` | `30` | 最多保留最近多少个版本。`0` 表示全部保留。 |
+| `redactSecrets` | `true` | 对文本快照中疑似密钥的值做尽力脱敏。 |
+| `excludePatterns` | `memory/runtime/**`、`memory/models/**`、`*.log` | 相对 `~/.dsh` 的 Glob 模式，匹配的文件永不备份。 |
+| `includePatterns` | `[]` | 可选的白名单：非空时，只考虑相对 `~/.dsh` 匹配这些 Glob 的路径（在应用 `excludePatterns` 之后）。 |
+| `backend` | `"local"` | 备份位置：`local`（默认）、`archive`（导出 .tar.gz）、`webdav`、`s3`、`onedrive`、`openlist` 或 `github`（可选上传）。 |
+| `backendConfig` | `{}` | 非密文的后端选项（例如 `localDir`、`baseUrl`、`bucket`、`driveId`）。密文放在 `*Ref` 凭据引用字段里，见下文。 |
+| `pluginName` | `""` | 保留的配置字段，当前未使用（界面无对应控件；为配置兼容而保留）。 |
+| `lfsEnabled` | `false` | 为 true 时，大于 `lfsThreshold` 的文件以 Git LFS 指针形式存储，而非内联内容。 |
+| `lfsThreshold` | `5242880`（5 MiB） | 启用 `lfsEnabled` 时，超过该字节数的文件按 Git LFS 处理。 |
 
-Credential precedence at backup time: `tokenRef` → credentials service → local `~/.dsh/.dsh-github-backup/auth.json` → `~/.dsh/.dsh-github-connect/auth.json`.
+备份时的凭据优先级：`tokenRef` → 凭据服务 → 本地 `~/.dsh/.dsh-github-backup/auth.json` → `~/.dsh/.dsh-github-connect/auth.json`。
 
-### Credential references for optional backends
+### 可选后端的凭据引用
 
-`backendConfig` must never contain raw secrets. For backends that need a credential, put a credential reference name (the same names stored in the DSH credentials manager, environment-variable style such as `S3_SECRET_ACCESS_KEY`) in the matching `*Ref` field. The host resolves it through the DSH credentials service at use time and never writes the value back into config or `state()`.
+`backendConfig` 绝不能包含原始密文。需要凭据的后端，请在对应的 `*Ref` 字段里填写凭据引用名称（即保存在 DSH 凭据管理器里的名称，类似环境变量名，例如 `S3_SECRET_ACCESS_KEY`）。主机端在使用时通过 DSH 凭据服务解析该值，绝不会把值写回配置或 `state()`。
 
-| Backend | Non-secret fields | Credential reference fields |
-|---------|-------------------|-----------------------------|
-| `webdav` | `baseUrl`, `username`, `pathPrefix` | `passwordRef` |
-| `s3` | `endpoint`, `region`, `bucket`, `prefix` | `accessKeyIdRef`, `secretAccessKeyRef` |
-| `onedrive` | `driveId`, `itemPath`, `baseUrl` | `tokenRef` |
-| `openlist` | `baseUrl`, `pathPrefix` | `tokenRef` |
+| 后端 | 非密文字段 | 凭据引用字段 |
+|------|-----------|--------------|
+| `webdav` | `baseUrl`、`username`、`pathPrefix` | `passwordRef` |
+| `s3` | `endpoint`、`region`、`bucket`、`prefix` | `accessKeyIdRef`、`secretAccessKeyRef` |
+| `onedrive` | `driveId`、`itemPath`、`baseUrl` | `tokenRef` |
+| `openlist` | `baseUrl`、`pathPrefix` | `tokenRef` |
 
-Example S3: `{"endpoint":"https://s3.example.com","region":"us-east-1","bucket":"my-backups","accessKeyIdRef":"S3_ACCESS_KEY_ID","secretAccessKeyRef":"S3_SECRET_ACCESS_KEY"}`.
+S3 示例：`{"endpoint":"https://s3.example.com","region":"us-east-1","bucket":"my-backups","accessKeyIdRef":"S3_ACCESS_KEY_ID","secretAccessKeyRef":"S3_SECRET_ACCESS_KEY"}`。
 
-`DSH_HOME` (when set) is used directly as the DSH data root (it already is `~/.dsh`); when unset the plugin falls back to `<user home>/.dsh`.
+`DSH_HOME`（已设置时）直接作为 DSH 数据根目录（本身已是 `~/.dsh`）；未设置时插件回退到 `<用户主目录>/.dsh`。
 
-## Backup format
+## 备份格式
 
-Archives are named:
+归档命名规则：
 
 ```
 backups/dsh-backup-<UTC>-<scopehash>-<manifesthash>.tar.gz
 ```
 
-- `<UTC>` — backup start time, `YYYYMMDDTHHMMSSZ`
-- `<scopehash>` — hex of the scope set (identical scopes dedupe)
-- `<manifesthash>` — first 12 hex of the manifest sha256
+- `<UTC>` — 备份开始时间，`YYYYMMDDTHHMMSSZ`
+- `<scopehash>` — 范围集合的十六进制摘要（相同范围会去重）
+- `<manifesthash>` — 清单 sha256 的前 12 位十六进制字符
 
-Each `.tar.gz` contains `backup-manifest.json` first, then one entry per file with `sha256` and `size`. The manifest is verified on restore before anything is written.
+每个 `.tar.gz` 的第一项是 `backup-manifest.json`，随后每个文件一个条目，附带 `sha256` 与 `size`。恢复时会在写入任何内容之前先校验清单。
 
-## Behavior
+## 行为说明
 
-- **Idempotent skip:** If the latest archive already has the same name (same time, scopes, manifest hash), the backup is skipped and the existing version is reported.
-- **Retention:** After each backup, versions beyond `retention` are deleted from the repository.
-- **Cron:** Runs only while DSH is running; timers are unref'd so they do not keep the process alive.
-- **Restore:** Overwrites existing files in `~/.dsh`. Redacted files are skipped. Symlink and directory targets cannot be replaced. Restored files are sha256-verified against the manifest before being copied.
-- **SQLite WAL caveat:** If DSH has a SQLite database open in WAL mode, the `memory/` snapshot may capture a mid-checkpoint state. Restore is still file-consistent, but prefer restoring when DSH is stopped or idle.
-- **Redaction:** Best-effort, structure-keyed. `path`, `backfillPaths`, `defaultMaxTokens`, `tokenSaver` and similar are never redacted.
+- **幂等跳过：** 如果最新的归档已同名（相同时间、范围与清单哈希），则跳过本次备份并报告已有版本。
+- **保留策略：** 每次备份后，超出 `retention` 的版本会从仓库中删除。
+- **Cron：** 只在 DSH 运行期间执行；定时器已 unref，不会阻止进程退出。
+- **恢复：** 会覆盖 `~/.dsh` 中已有文件。被脱敏的文件会被跳过。符号链接与目录目标不可被替换。恢复的文件在复制前会按清单做 sha256 校验。
+- **SQLite WAL 提示：** 如果 DSH 有以 WAL 模式打开的 SQLite 数据库，`memory/` 快照可能捕获到检查点中途的状态。恢复后文件仍是一致的，但建议在 DSH 停止或空闲时恢复。
+- **脱敏：** 尽力而为、按结构键名判断。`path`、`backfillPaths`、`defaultMaxTokens`、`tokenSaver` 及类似字段不会被脱敏。
 
-## Remote API (Typert)
+## 远程 API（Typert）
 
-| Method | Parameters | Result |
-|--------|------------|--------|
-| `backup` | none | `BackupResult` |
-| `listVersions` | none | `ListVersionsResult` |
-| `restore` | `{ version }` (optional) | `RestoreResult` |
-| `state` | none | `State` |
-| `schedule` | `{ action }` optional (`status`\|`enable`\|`disable`) | `ScheduleResult` |
-| `setConfig` | `{ patch }` (required) | `ConfigView` |
+| 方法 | 参数 | 结果 |
+|------|------|------|
+| `backup` | 无 | `BackupResult` |
+| `listVersions` | 无 | `ListVersionsResult` |
+| `restore` | `{ version }`（可选） | `RestoreResult` |
+| `state` | 无 | `State` |
+| `schedule` | `{ action }` 可选（`status`\|`enable`\|`disable`） | `ScheduleResult` |
+| `setConfig` | `{ patch }`（必填） | `ConfigView` |
 
-Invocation IDs: `dsh-backup#dshBackup/<method>`.
+调用 ID：`dsh-backup#dshBackup/<method>`。
 
-## Rescue CLI
+## 救援 CLI
 
-When the plugin UI cannot be used, `rescue/rescue.mjs` downloads and verifies a backup version directly:
+当插件界面不可用时，`rescue/rescue.mjs` 可以直接下载并校验备份版本：
 
 ```
 node rescue/rescue.mjs dsh-backup-20261219T030000Z-....tar.gz --repo owner/repo --branch main
 ```
 
-Token resolution: `GH_PAT` env → `~/.dsh/.dsh-github-backup/auth.json` → `~/.dsh/.dsh-github-connect/auth.json`. Never uploads, never prompts, never writes a token.
+令牌解析顺序：`GH_PAT` 环境变量 → `~/.dsh/.dsh-github-backup/auth.json` → `~/.dsh/.dsh-github-connect/auth.json`。从不上传、从不交互提示、从不写入令牌。
 
-## Removed / not implemented features
+## 已移除 / 未实现的功能
 
-- No local encryption (`mode`, `encryptLocal` were removed). Rely on repository privacy instead.
-- No real GitHub upload/restore is performed in offline verification; the plugin targets `api.github.com` at runtime.
-- No webhook, email, or Slack notifications.
+- 不做本地加密（`mode`、`encryptLocal` 已移除）。请依靠仓库的私有性保护数据。
+- 离线验证不执行真实的 GitHub 上传/恢复；运行时插件访问 `api.github.com`。
+- 不支持 webhook、邮件或 Slack 通知。
 
-## Install
+## 安装
 
-Install via the MCP bundle at `F:\sand\dsh-backup` (target `mcp_7ce50a8fd42f install_bundle`), then `set_plugin enabled:true` if needed. Verify `cordis.patch.yml` has a single row for this plugin.
+通过本地插件包安装（目标 `dsh-backup`），然后在需要时启用插件。确认 `cordis.patch.yml` 中该插件只有一行。
 
-## License
+## 许可证
 
 MIT
