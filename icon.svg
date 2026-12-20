@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="DSH GitHub Backup">
+  <!-- Cloud outline: the local DSH data being protected. -->
+  <path d="M11.2 26.5h14.3a5.7 5.7 0 0 0 .6-11.37 8.2 8.2 0 0 0-15.74 1.5A4.95 4.95 0 0 0 11.2 26.5Z" fill="#DCEBFA" stroke="#2563EB" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Upload stem and arrowhead: snapshot going up to the repository. -->
+  <path d="M18 24.2v-7.4" fill="none" stroke="#1D4ED8" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M14.7 20.1 18 16.7l3.3 3.4" fill="none" stroke="#1D4ED8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Repository badge at lower right. -->
+  <rect x="20.5" y="21.5" width="11" height="9.5" rx="2.4" fill="#0F9D7A"/>
+  <circle cx="23.6" cy="26.25" r="1.15" fill="#FFFFFF"/>
+  <path d="M26.9 24.8h2.3M26.9 27.7h2.3" fill="none" stroke="#FFFFFF" stroke-width="1.3" stroke-linecap="round"/>
+</svg>

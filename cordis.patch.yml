@@ -1,0 +1,7 @@
+# dsh-backup — bundle patch layer.
+# One Host plugin row: the Host service exposes the remote methods, and the
+# Client panel is mounted through package.json "dsh.client" plus ./client.
+# The bundle registers no slash commands.
+- insert:
+    - id: dsh-backup
+      name: dsh-backup

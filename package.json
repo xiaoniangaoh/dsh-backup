@@ -1,0 +1,67 @@
+{
+  "name": "dsh-backup",
+  "version": "1.0.0",
+  "description": "Back up and restore DeepSeek Harness data (memory, config, plugins, settings). Local directory is the default; GitHub upload, archive export, WebDAV, S3, OneDrive and OpenList are optional targets.",
+  "icon": "./icon.svg",
+  "type": "module",
+  "license": "MIT",
+  "author": "dsh-backup contributors",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "backup",
+    "github"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": "./host/index.js",
+    "./client": "./client/index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "host/index.js",
+    "host/config.js",
+    "host/lfs.js",
+    "host/redact.js",
+    "host/git-like.js",
+    "host/scope.js",
+    "host/scheduler.js",
+    "host/backends/github.js",
+    "host/backends/local.js",
+    "host/backends/archive-export.js",
+    "host/backends/webdav.js",
+    "host/backends/s3.js",
+    "host/backends/onedrive.js",
+    "host/backends/openlist.js",
+    "host/backends/index.js",
+    "client/index.js",
+    "rescue/rescue.mjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}
