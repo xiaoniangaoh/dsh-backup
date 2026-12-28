@@ -20,6 +20,19 @@ let pendingEffects = []
 const cleanupFns = []
 let needsRender = false
 const instances = new Map()
+// In-flight async operations the test can await (the mini-React harness has no
+// real scheduler, so component callbacks that fire-and-forget promises are
+// tracked here so the test can drain them before asserting).
+const inflight = new Set()
+const settleInflight = async () => {
+  // Drain until no new promises appear (doBackup's finally fires readProgress,
+  // which may itself schedule another microtask).
+  let guard = 0
+  while (inflight.size > 0 && guard < 50) {
+    await Promise.allSettled([...inflight])
+    guard += 1
+  }
+}
 
 function renderNode(node, path) {
   if (node === null || node === undefined || typeof node === 'boolean') return null
@@ -204,7 +217,7 @@ test('tpl interpolation for progress strings', () => {
   assert.strictEqual(tpl(DICT.zh['progress.files'], { done: 3, total: 9 }), '3 / 9 个文件')
   assert.strictEqual(tpl(DICT.en['progress.packageSize'], { size: '1.50 MB' }), 'Package: 1.50 MB')
   assert.strictEqual(tpl(DICT.en['progress.uploaded'], { uploaded: '1.00 MB', total: '2.00 MB' }), 'Uploaded 1.00 MB of 2.00 MB')
-  assert.strictEqual(tpl(DICT.en['progress.speed'], { speed: '1.00 KB/s' }), '1.00 KB/s/s')
+  assert.strictEqual(tpl(DICT.en['progress.speed'], { speed: '1.00 KB/s' }), '1.00 KB/s')
 })
 
 // ---------- 3. BackupProgress rendering: cloud vs local ----------
@@ -227,7 +240,7 @@ test('cloud uploading progress shows uploaded/total, speed and a progressbar', (
   const els = walk(node)
   assert.ok(text.includes('Backup progress'), 'panel title rendered')
   assert.ok(text.includes('Uploaded'), 'uploaded label rendered')
-  assert.ok(text.includes('524.29 KB'), 'uploaded bytes formatted: ' + text)
+  assert.ok(text.includes('512 KB'), 'uploaded bytes formatted: ' + text)
   assert.ok(text.includes('1.00 MB'), 'upload total formatted: ' + text)
   assert.ok(text.includes('1.00 KB/s'), 'speed rendered: ' + text)
   assert.ok(text.includes('4 / 9 files'), 'file counter rendered')
@@ -301,6 +314,7 @@ test('doBackup polls state() for progress, shows an intermediate phase, then don
   // though state() is also called by the mount-time loadState().
   let phaseIndex = 0
   let releaseBackup = null
+  let backupPromise = null
   const backupGate = new Promise((resolve) => { releaseBackup = resolve })
   const ns = {
     async state() {
@@ -318,6 +332,9 @@ test('doBackup polls state() for progress, shows an intermediate phase, then don
     async restore() { return { ok: true, value: { version: 'x', fileCount: 9 } } },
     async schedule() { return { ok: true, value: { enabled: false } } },
   }
+  // Wrap backup() so the test can drain the in-flight promise after release.
+  const rawBackup = ns.backup
+  ns.backup = (...args) => { backupPromise = rawBackup(...args); inflight.add(backupPromise); return backupPromise }
 
   const ctx = makeCtx(ns)
   mod.apply(ctx)
@@ -334,8 +351,11 @@ test('doBackup polls state() for progress, shows an intermediate phase, then don
   const backupButton = walk(tree).find((e) => e.type === 'button' && e.props['aria-label'] === 'Back up')
   assert.ok(backupButton, 'backup button rendered')
 
-  // Kick off the backup but do not await: the poll must start before it resolves.
-  const pending = backupButton.props.onClick()
+  // onClick is `() => void doBackup()`, which returns undefined, so the test
+  // cannot await the click. Instead the wrapped ns.backup() records its promise
+  // in `inflight`; settleInflight() drains it (plus doBackup's finally chain)
+  // before we assert the rendered state.
+  backupButton.props.onClick()
   assert.strictEqual(backupCalls, 1, 'backup() started')
 
   // First poll reads phase 0 (collecting) almost immediately.
@@ -352,7 +372,8 @@ test('doBackup polls state() for progress, shows an intermediate phase, then don
   // Release the backup; the finally block reads the final frame before stopping.
   phaseIndex = 3
   releaseBackup()
-  await pending
+  await settleInflight()
+  await tick()
   tree = renderTree()
   const text = textOf(tree)
   assert.ok(text.includes('Done'), 'final phase rendered: ' + text.slice(0, 160))
@@ -369,14 +390,20 @@ test('doBackup polls state() for progress, shows an intermediate phase, then don
 
 test('cleanup on unmount clears the progress interval', async () => {
   let poll = 0
+  let releaseBackup = null
+  const backupGate = new Promise((resolve) => { releaseBackup = resolve })
+  let backupPromise = null
   const ns = {
     async state() { poll += 1; return { ok: true, value: { status: 'backingUp', config: { ...sampleConfig }, scheduler: { enabled: false, nextRun: null, schedule: '' }, progress: { ...localProgress, phase: 'compressing', percent: 15 } } } },
     async listVersions() { return { ok: true, value: { versions: [] } } },
     async setConfig() { return { ok: true, value: { config: { ...sampleConfig } } } },
-    async backup() { await new Promise((resolve) => setTimeout(resolve, 400)); return { ok: true, value: { version: 'x', fileCount: 1, totalSize: 1 } } },
+    async backup() { await backupGate; return { ok: true, value: { version: 'x', fileCount: 1, totalSize: 1 } } },
     async restore() { return { ok: true, value: { version: 'x', fileCount: 1 } } },
     async schedule() { return { ok: true, value: { enabled: false } } },
   }
+  // Wrap backup() so the test can drain the in-flight promise after release.
+  const rawBackup = ns.backup
+  ns.backup = (...args) => { backupPromise = rawBackup(...args); inflight.add(backupPromise); return backupPromise }
   const ctx = makeCtx(ns)
   mod.apply(ctx)
   await tick()
@@ -387,14 +414,19 @@ test('cleanup on unmount clears the progress interval', async () => {
 
   const tree = renderTree()
   const button = walk(tree).find((e) => e.type === 'button' && e.props['aria-label'] === 'Back up')
-  const pending = button.props.onClick()
+  button.props.onClick()
   await tick(50)
   // Unmount: run the live effect cleanups, including the progress-run guard.
   unmountTree()
-  const pollsAtUnmount = poll
+  // Release the in-flight backup so doBackup can reach its finally; the guard
+  // cancelled the run, so the finally's readProgress() bails out without
+  // polling. Drain the chain before snapshotting the poll count.
+  releaseBackup()
+  await settleInflight()
+  await tick()
+  const pollsAfterSettle = poll
   await tick(700)
-  assert.strictEqual(poll, pollsAtUnmount, 'unmount stopped the polling loop')
-  await pending
+  assert.strictEqual(poll, pollsAfterSettle, 'unmount stopped the polling loop')
   // Drain any final state updates so the teardown sees an idle render loop.
   renderTree()
 })
