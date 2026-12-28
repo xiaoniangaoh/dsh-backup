@@ -83,8 +83,10 @@ export function createOpenListBackend({ baseUrl, token, pathPrefix = '' } = {}, 
       const { body, init } = uploadBody(buf, onProgress)
       const response = await fetchImpl(`${base}/api/fs/put`, {
         method: 'POST',
-        headers: { Authorization: auth, ...init },
+        headers: { Authorization: auth },
         body,
+        // fetch-level options (duplex) must sit beside headers, not inside it.
+        ...init,
       })
       if (!response.ok) {
         const err = fail('network', `OpenList PUT failed: HTTP ${response.status}`)

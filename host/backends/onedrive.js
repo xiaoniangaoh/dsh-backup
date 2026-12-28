@@ -107,8 +107,10 @@ export function createOneDriveBackend({ baseUrl = 'https://graph.microsoft.com/v
       const { body, init } = uploadBody(buf, onProgress)
       const response = await fetchImpl(`${itemUrl(relPath)}:/content`, {
         method: 'PUT',
-        headers: { Authorization: auth, 'Content-Type': 'application/octet-stream', '@microsoft.graph.conflictBehavior': 'replace', ...init },
+        headers: { Authorization: auth, 'Content-Type': 'application/octet-stream', '@microsoft.graph.conflictBehavior': 'replace' },
         body,
+        // fetch-level options (duplex) must sit beside headers, not inside it.
+        ...init,
       })
       if (!response.ok) {
         const err = fail('network', `OneDrive PUT ${relPath} failed: HTTP ${response.status}`)

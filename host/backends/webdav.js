@@ -59,11 +59,15 @@ export function createWebDavBackend({ baseUrl, username, password, pathPrefix = 
   const prefix = String(pathPrefix || '').replace(/^\/+/, '').replace(/\/+$/, '')
   const auth = basicAuthHeader(username, password)
 
-  function request(method, relPath, body, headers = {}) {
-    const url = `${base}/${prefix ? prefix + '/' : ''}${encodeSegment(relPath)}`
+  function urlFor(relPath) {
+    return `${base}/${prefix ? prefix + '/' : ''}${encodeSegment(relPath)}`
+  }
+
+  function request(method, relPath, body, headers = {}, initExtras) {
     const init = { method, headers: { Authorization: auth, ...headers } }
     if (body !== undefined) init.body = body
-    return fetchImpl(url, init)
+    if (initExtras) Object.assign(init, initExtras)
+    return fetchImpl(urlFor(relPath), init)
   }
 
   async function okOrThrow(response, label) {
@@ -103,7 +107,10 @@ export function createWebDavBackend({ baseUrl, username, password, pathPrefix = 
     /** Upload archive bytes. */
     async put(relPath, buf, onProgress) {
       const { body, init } = uploadBody(buf, onProgress)
-      const response = await request('PUT', relPath, body, { 'Content-Type': 'application/octet-stream', ...init })
+      // `init` carries fetch-level options (duplex), not headers: they must be
+      // passed to fetchImpl directly or the stream body is rejected.
+      const response = await request('PUT', relPath, body,
+        { 'Content-Type': 'application/octet-stream' }, init)
       await okOrThrow(response, `PUT ${relPath}`)
     },
 
