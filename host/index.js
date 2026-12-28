@@ -24,6 +24,7 @@ import { redactText } from './redact.js'
 import { createGithubBackend } from './backends/github.js'
 import { createBackend } from './backends/index.js'
 import { exportArchive } from './backends/archive-export.js'
+import { createProgressReporter, progressSnapshotToJson } from './backends/upload-progress.js'
 
 const PLUGIN_ID = 'dsh-backup'
 const REMOTE_SERVICE = 'dshBackup'
@@ -230,6 +231,7 @@ export class GithubBackupService {
     this.configEditor = null
     this.scheduler = null
     this._disposed = false
+    this.progress = null
   }
 
   dispose() {
@@ -241,17 +243,29 @@ export class GithubBackupService {
     this.configEditor = editor
   }
 
-  /** Find this plugin's config row. */
+  /**
+   * Find this plugin's config row. DSH 0.4 ConfigEditor exposes the active
+   * loader entries through entries(); older releases expose configuration()
+   * rows. Support both so the settings form keeps working across upgrades.
+   */
   findEntry() {
     const editor = this.configEditor
-    if (!editor || typeof editor.configuration !== 'function') return null
-    let rows
-    try { rows = editor.configuration() } catch { return null }
-    if (!Array.isArray(rows)) return null
-    for (const row of rows) {
-      const entry = row && row.entry
+    if (!editor) return null
+    let entries
+    if (typeof editor.entries === 'function') {
+      try { entries = editor.entries() } catch { return null }
+    } else if (typeof editor.configuration === 'function') {
+      let rows
+      try { rows = editor.configuration() } catch { return null }
+      if (!Array.isArray(rows)) return null
+      entries = rows.map((row) => row && row.entry).filter(Boolean)
+    } else {
+      return null
+    }
+    if (!Array.isArray(entries)) return null
+    for (const entry of entries) {
       if (!entry) continue
-      const id = String(entry.id || '')
+      const id = String(entry.id || (entry.options && entry.options.id) || '')
       const name = String(entry.options && entry.options.name || '')
       if (id === PLUGIN_ID || name === PLUGIN_ID || id.includes(PLUGIN_ID)) return entry
     }
@@ -272,13 +286,18 @@ export class GithubBackupService {
         fetchImpl: this.fetchImpl,
         home: this.home,
         now: this.now,
+        onProgress: (snapshot) => {
+          this.progress = progressSnapshotToJson(snapshot)
+        },
       })
+      this.progress = progressSnapshotToJson({ ...this.progress, phase: 'done', percent: 100, uploadedBytes: this.progress && this.progress.uploadTotalBytes })
       this.statusInfo.status = 'idle'
       this.statusInfo.lastBackup = result
       this.statusInfo.lastError = null
       appendHistory(this.home, 'lastBackup', result)
       return result
     } catch (err) {
+      this.progress = progressSnapshotToJson({ phase: 'failed', percent: 0, message: safeMessage(err, undefined) })
       this.statusInfo.status = 'failed'
       this.statusInfo.lastError = safeMessage(err, undefined)
       throw err
@@ -338,6 +357,7 @@ export class GithubBackupService {
       lastError: this.statusInfo.lastError,
       config: publicConfig(this.config),
       scheduler: schedulerInfo,
+      progress: this.progress || null,
     }
   }
 
@@ -446,15 +466,31 @@ async function runBackup(ctx, config, options = {}) {
 
   const { backend, token } = await createBackendForConfig(ctx, normalized, { fetchImpl, home })
 
+  const isCloud = backendId !== 'local' && backendId !== 'archive'
+  const progress = createProgressReporter({
+    onProgress: options.onProgress,
+    now: now,
+    backend: backendId,
+    cloud: isCloud,
+    filesTotal: 0,
+    bytesTotal: 0,
+  })
+  progress.setTotals(0, 0)
+  if (options.onProgress) progress.setPhase('starting')
+
   const files = collectFiles(roots.roots, normalized.excludePatterns, home, normalized.includePatterns)
   if (files.length === 0) {
+    if (options.onProgress) progress.setPhase('failed', 'No files matched the selected scopes.')
     throw fail('nothing_to_backup', 'No files matched the selected scopes. Check the backup scopes / include patterns before backing up.')
   }
+  if (options.onProgress) progress.setTotals(files.length, files.reduce((sum, file) => sum + (file.size || 0), 0))
+  if (options.onProgress) progress.setPhase('collecting')
   let tempDir = null
   try {
     // Redaction pass: produce a safe on-disk copy for redacted text files.
     const packed = []
     for (const file of files) {
+      if (options.onProgress) progress.setFiles(packed.length, packed.reduce((sum, item) => sum + (item.size || 0), 0))
       let abs = file.abs
       let redacted = false
       if (normalized.redactSecrets && /[\.](?:yml|yaml|json|txt|md|ini|conf|toml|cfg)$/i.test(file.rel)) {
@@ -474,8 +510,10 @@ async function runBackup(ctx, config, options = {}) {
       }
       packed.push({ ...file, abs, redacted })
     }
-
+    if (options.onProgress) progress.setFiles(packed.length, packed.reduce((sum, item) => sum + (item.size || 0), 0))
+    if (options.onProgress) progress.setPhase('packing')
     const manifest = buildManifest(packed, normalized.scopes)
+    if (options.onProgress) progress.setPhase('compressing')
     const manifestSha = sha256Hex(Buffer.from(JSON.stringify(manifest, null, 2), 'utf8'))
     const hashSuffix = manifestSha.slice(0, 12)
     const scopeSuffix = scopeHash(normalized.scopes)
@@ -489,7 +527,13 @@ async function runBackup(ctx, config, options = {}) {
         : typeof bc.localDir === 'string' && bc.localDir
           ? bc.localDir
           : path.join(backupHomeDir(home), 'exports')
-      const exported = await exportArchive(packed, normalized.scopes, path.join(outDir, packageName), manifest)
+      if (options.onProgress) progress.setPackageSize(0)
+      const exported = await exportArchive(packed, normalized.scopes, path.join(outDir, packageName), manifest, {
+        onProgress: (bytes, total) => {
+          if (options.onProgress) progress.setPackageSize(total)
+        },
+      })
+      if (options.onProgress) progress.done({ skipped: false })
       return {
         version: packageName,
         sha256: exported.packageSha,
@@ -513,10 +557,25 @@ async function runBackup(ctx, config, options = {}) {
     if (latest && latest.name === packageName) {
       skipped = true
       packageSha = latest.sha || null
+      if (options.onProgress) progress.done({ skipped: true })
     } else {
+      if (options.onProgress) progress.setPhase('compressing')
       const gz = await createTarGz(packed, manifest)
       packageSha = sha256Hex(gz)
-      await backend.put(packageName, gz)
+      if (options.onProgress) progress.setPackageSize(gz.length)
+      if (options.onProgress && backendId !== 'local') {
+        progress.startUpload(gz.length)
+        await backend.put(packageName, gz, (snapshot) => {
+          if (!options.onProgress) return
+          const bytes = typeof snapshot.bytesDone === 'number' ? snapshot.bytesDone : (snapshot.uploadedBytes || 0)
+          if (options.onProgress) progress.chunk(bytes)
+        })
+        if (options.onProgress) progress.finishUpload(gz.length)
+      } else {
+        // Local writes are disk copies, not transfers: keep upload totals null
+        // so the UI shows no speed/total for local backups.
+        await backend.put(packageName, gz)
+      }
       uploadedAt = now().toISOString()
     }
 
@@ -535,6 +594,7 @@ async function runBackup(ctx, config, options = {}) {
         warnings.push(`Retention listing failed: ${safeMessage(err, token)}`)
       }
     }
+    if (options.onProgress) progress.done({ skipped })
 
     return {
       version: packageName,

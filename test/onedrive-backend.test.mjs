@@ -88,7 +88,11 @@ async function main() {
     const fetchImpl = async (url, init) => {
       const u = String(url)
       if (init.method === 'PUT' && u.endsWith(':/content')) {
-        store.set(nameFromUrl(u), Buffer.from(init.body))
+        // Body may be a stream when upload progress is enabled; collect it first.
+        const body = init.body && typeof init.body[Symbol.asyncIterator] === 'function'
+          ? Buffer.concat(await collectStream(init.body))
+          : init.body
+        store.set(nameFromUrl(u), Buffer.from(body))
         return { ok: true, status: 201, headers: { get: () => null }, json: async () => ({}) }
       }
       if (init.method === 'GET' && u.includes('/children')) {
@@ -127,6 +131,12 @@ async function main() {
   }
 
   console.log('onedrive-backend tests passed')
+}
+
+async function collectStream(stream) {
+  const chunks = []
+  for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+  return chunks
 }
 
 import fs from 'node:fs'

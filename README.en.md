@@ -86,6 +86,36 @@ Each `.tar.gz` contains `backup-manifest.json` first, then one entry per file wi
 - **SQLite WAL caveat:** If DSH has a SQLite database open in WAL mode, the `memory/` snapshot may capture a mid-checkpoint state. Restore is still file-consistent, but prefer restoring when DSH is stopped or idle.
 - **Redaction:** Best-effort, structure-keyed. `path`, `backfillPaths`, `defaultMaxTokens`, `tokenSaver` and similar are never redacted.
 
+## Backup progress
+
+During a backup, `runBackup()` reports staged progress; the snapshot is exposed through the remote `state()` as the `progress` field:
+
+```
+starting → collecting → packing → compressing → uploading → retention → done / failed
+```
+
+Snapshot fields:
+
+| Field | Meaning |
+|------|---------|
+| `phase` | Current phase: starting, collecting, packing, compressing, uploading, retention, done, failed |
+| `percent` | Completion percentage (0..100) |
+| `filesDone` / `filesTotal` | Collected / total file count |
+| `packageSize` | Archive size (bytes) |
+| `uploadedBytes` / `uploadTotalBytes` | Uploaded / total upload bytes; null for the local backend |
+| `uploadSpeedBps` | Bytes per second |
+| `backend` / `cloud` | Backend id and whether it is a cloud backend |
+| `message` | Hint (error message on failure) |
+
+**Honest semantics:**
+
+- The rate measures bytes handed to the transport (the staging path), not link-level throughput; Node's fetch does not expose how many bytes reached the peer.
+- The archive is buffered in memory before upload starts.
+- The local backend shows no upload total or speed (`uploadTotalBytes` is null); cloud backends (GitHub, WebDAV, OneDrive, OpenList) do.
+- The archive-export backend is a single-point report because `createTarGz` is synchronous.
+
+**Streaming upload:** GitHub sends the JSON body as a stream with base64 content (contents API); WebDAV, OneDrive, and OpenList stream the archive body. Without an `onProgress` callback the original Buffer body is used unchanged.
+
 ## Remote API (Typert)
 
 | Method | Parameters | Result |

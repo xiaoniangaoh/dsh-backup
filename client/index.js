@@ -105,6 +105,20 @@ window.__ModuleLoader__.load({
         'backup.done': 'Backup complete: {fileCount} file(s), {totalSize} bytes.',
         'backup.skipped': 'Backup skipped: identical version already exists.',
         'backup.started': 'Backup started.',
+        'progress.title': 'Backup progress',
+        'progress.phase.starting': 'Starting',
+        'progress.phase.collecting': 'Collecting',
+        'progress.phase.packing': 'Packing',
+        'progress.phase.compressing': 'Compressing',
+        'progress.phase.uploading': 'Uploading',
+        'progress.phase.retention': 'Retention',
+        'progress.phase.done': 'Done',
+        'progress.phase.skipped': 'Skipped',
+        'progress.phase.failed': 'Failed',
+        'progress.files': '{done} / {total} files',
+        'progress.packageSize': 'Package: {size}',
+        'progress.uploaded': 'Uploaded {uploaded} of {total}',
+        'progress.speed': '{speed}/s',
         'redaction.skipped': '{count} redacted file(s) will be skipped on restore.',
         'redaction.bestEffort': 'Redaction is best-effort. Review the archive before uploading to a shared repository.',
         'form.unsaved': 'Unsaved changes',
@@ -219,6 +233,20 @@ window.__ModuleLoader__.load({
         'backup.done': '备份完成：{fileCount} 个文件，{totalSize} 字节。',
         'backup.skipped': '已跳过：相同版本已存在。',
         'backup.started': '已开始备份。',
+        'progress.title': '备份进度',
+        'progress.phase.starting': '准备',
+        'progress.phase.collecting': '收集',
+        'progress.phase.packing': '打包',
+        'progress.phase.compressing': '压缩',
+        'progress.phase.uploading': '上传',
+        'progress.phase.retention': '清理旧版本',
+        'progress.phase.done': '完成',
+        'progress.phase.skipped': '已跳过',
+        'progress.phase.failed': '失败',
+        'progress.files': '{done} / {total} 个文件',
+        'progress.packageSize': '包：{size}',
+        'progress.uploaded': '已上传 {uploaded} / {total}',
+        'progress.speed': '{speed}/s',
         'redaction.skipped': '{count} 个脱敏文件在恢复时被跳过。',
         'redaction.bestEffort': '脱敏尽力而为。上传到共享仓库前请先检查归档。',
         'form.unsaved': '有未保存的更改',
@@ -325,6 +353,47 @@ window.__ModuleLoader__.load({
       th: { textAlign: 'left', padding: '4px 6px', color: 'var(--dsw-alias-label-secondary, rgba(128,128,128,0.9))', fontWeight: 500 },
       tr: { borderTop: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.2))' },
       td: { padding: '4px 6px', verticalAlign: 'middle' },
+      progress: {
+        display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px 12px',
+        border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.3))',
+        borderRadius: '10px',
+      },
+      progressHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' },
+      progressBar: {
+        height: '6px', borderRadius: '999px', overflow: 'hidden',
+        background: 'var(--dsw-alias-border-l2, rgba(128,128,128,0.25))',
+      },
+      progressFill: {
+        height: '100%', borderRadius: '999px', transition: 'width 0.2s ease',
+        background: 'var(--dsw-alias-button-primary-fill, #3b82f6)',
+      },
+      progressMeta: { display: 'flex', flexWrap: 'wrap', gap: '10px', fontSize: '12px', color: 'var(--dsw-alias-label-secondary, rgba(128,128,128,0.9))' },
+      progressError: { fontSize: '12px', color: 'var(--dsw-alias-danger, #d66)' },
+    }
+
+    /** Format bytes with a binary unit (1024-based), mirroring host/upload-progress. */
+    function formatBytes(bytes) {
+      const value = Number(bytes)
+      if (!Number.isFinite(value) || value <= 0) return '0 B'
+      const units = ['B', 'KB', 'MB', 'GB', 'TB']
+      const index = Math.min(units.length - 1, Math.floor(Math.log(value) / Math.log(1024)))
+      const scaled = value / Math.pow(1024, index)
+      const digits = scaled >= 100 || index === 0 ? 0 : scaled >= 10 ? 1 : 2
+      return `${scaled.toFixed(digits)} ${units[index]}`
+    }
+
+    /** Format bytes per second using the same unit selection as formatBytes. */
+    function formatSpeed(bytesPerSecond) {
+      const value = Number(bytesPerSecond)
+      if (!Number.isFinite(value) || value <= 0) return '—'
+      return `${formatBytes(value)}/s`
+    }
+
+    /** Clamp a progress percentage into 0..100, mapping non-finite input to 0. */
+    function clampPercent(percent) {
+      const value = Number(percent)
+      if (!Number.isFinite(value)) return 0
+      return Math.max(0, Math.min(100, value))
     }
 
     /** Map gateway error codes / statuses to localized user messages. */
@@ -506,6 +575,59 @@ window.__ModuleLoader__.load({
     /** ------------------------------------------------------------------ */
     /* Components                                                         */
     /** ------------------------------------------------------------------ */
+
+    /** Phase keys published by the host progress reporter. */
+    const PHASE_KEYS = ['starting', 'collecting', 'packing', 'compressing', 'uploading', 'retention', 'done', 'skipped', 'failed']
+
+    /**
+     * In-progress backup panel driven by the polled state().progress snapshot.
+     * Cloud uploads additionally show uploaded-vs-total bytes and throughput;
+     * local backends never show upload totals or a speed.
+     */
+    function BackupProgress({ progress }) {
+      if (!progress || typeof progress !== 'object') return null
+      const phase = PHASE_KEYS.includes(progress.phase) ? progress.phase : 'starting'
+      const percent = clampPercent(progress.percent)
+      const filesTotal = Number(progress.filesTotal) || 0
+      const filesDone = Number(progress.filesDone) || 0
+      const cloud = progress.cloud === true
+      const uploading = cloud && progress.phase === 'uploading'
+      const uploadTotal = Number(progress.uploadTotalBytes) || 0
+      const speed = uploading ? formatSpeed(progress.uploadSpeedBps) : null
+      return h('div', { style: styles.progress, 'aria-live': 'polite' },
+        h('div', { style: styles.progressHead },
+          h('div', { style: styles.sectionTitle }, t('progress.title')),
+          h('div', { style: styles.meta }, t(`progress.phase.${phase}`)),
+        ),
+        h('div', {
+          role: 'progressbar',
+          style: styles.progressBar,
+          'aria-valuenow': Math.round(percent),
+          'aria-valuemin': '0',
+          'aria-valuemax': '100',
+          'aria-label': t('progress.title'),
+        },
+          h('div', { style: { ...styles.progressFill, width: `${percent}%` } }),
+        ),
+        h('div', { style: styles.progressMeta },
+          filesTotal > 0
+            ? h('span', null, t('progress.files', { done: filesDone, total: filesTotal }))
+            : null,
+          typeof progress.packageSize === 'number' && Number.isFinite(progress.packageSize)
+            ? h('span', null, t('progress.packageSize', { size: formatBytes(progress.packageSize) }))
+            : null,
+          uploading && uploadTotal > 0
+            ? h('span', null, t('progress.uploaded', { uploaded: formatBytes(progress.uploadedBytes), total: formatBytes(uploadTotal) }))
+            : null,
+          uploading && speed && speed !== '—'
+            ? h('span', null, t('progress.speed', { speed }))
+            : null,
+        ),
+        progress.phase === 'failed' && progress.message
+          ? h('div', { style: styles.progressError, role: 'alert' }, String(progress.message))
+          : null,
+      )
+    }
 
     function StatusPanel({ state }) {
       const statusLabel = {
@@ -841,7 +963,7 @@ window.__ModuleLoader__.load({
               return
             }
             unmount = dispose
-            ctx.inject([`remote.${REMOTE_NAMESPACE}`], (namespaceCtx) => {
+            ctx.inject([`remote:${REMOTE_NAMESPACE}`], (namespaceCtx) => {
               namespace = namespaceCtx.remote[REMOTE_NAMESPACE]
               namespaceCtx.effect(() => () => { namespace = undefined }, `${PACKAGE}: namespace`)
             })
@@ -865,6 +987,20 @@ window.__ModuleLoader__.load({
         const [restoringVersion, setRestoringVersion] = useState(null)
         const [statusMessage, setStatusMessage] = useState(null)
         const [error, setError] = useState(null)
+        // Polled state().progress snapshot while a backup runs; null when idle.
+        const [progress, setProgress] = useState(null)
+        // Identity of the live progress run, so a late response from a superseded
+        // or unmounted run can never repaint the panel.
+        const progressRunRef = useRef(null)
+        useEffect(() => () => {
+          const run = progressRunRef.current
+          if (run) {
+            run.cancelled = true
+            if (run.timer !== null) clearInterval(run.timer)
+            run.timer = null
+          }
+          progressRunRef.current = null
+        }, [])
 
         const loadState = useCallback(async () => {
           if (!namespace) return
@@ -894,7 +1030,23 @@ window.__ModuleLoader__.load({
         const doBackup = useCallback(async () => {
           setError(null)
           setStatusMessage(null)
+          setProgress(null)
           setBackupBusy(true)
+          // One live progress run. Its timer is a local handle, never a
+          // module-level interval, so the Node test runner still exits.
+          const run = { cancelled: false, timer: null }
+          progressRunRef.current = run
+          const readProgress = async () => {
+            if (run.cancelled || progressRunRef.current !== run || !namespace) return
+            try {
+              const response = await namespace.state()
+              if (run.cancelled || progressRunRef.current !== run) return
+              if (response && response.ok === true && response.value && response.value.progress) setProgress(response.value.progress)
+            } catch { /* a failed poll keeps the last snapshot */ }
+          }
+          // Start polling BEFORE awaiting backup() so early phases are seen.
+          void readProgress()
+          run.timer = setInterval(() => void readProgress(), 200)
           try {
             const response = await namespace.backup()
             if (!(response && response.ok === true)) throw new Error(describeError(response.error || {}))
@@ -906,6 +1058,11 @@ window.__ModuleLoader__.load({
           } catch (err) {
             setError(describeError(err))
           } finally {
+            // Capture the final phase (done / skipped / failed), then stop.
+            await readProgress()
+            run.cancelled = true
+            if (run.timer !== null) clearInterval(run.timer)
+            run.timer = null
             setBackupBusy(false)
           }
         }, [namespace, t, loadState, loadVersions])
@@ -960,6 +1117,7 @@ window.__ModuleLoader__.load({
           ),
           statusMessage ? h('div', { style: { fontSize: '12px', opacity: 0.8, marginTop: '6px' }, 'aria-live': 'polite' }, statusMessage) : null,
           error ? h('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-danger, #d66)', marginTop: '6px' }, role: 'alert' }, error) : null,
+          h(BackupProgress, { progress, busy: backupBusy }),
           h(StatusPanel, { state }),
           h(SchedulePanel, {
             namespace,
@@ -998,7 +1156,7 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'remote'],
       apply,
       // Exported for unit tests.
-      __test: { DICT, describeError, formFromConfig, buildPatch, formEqual, tpl, jsonParam, remoteDescriptor, CONTRIBUTION },
+      __test: { DICT, describeError, formFromConfig, buildPatch, formEqual, tpl, jsonParam, remoteDescriptor, CONTRIBUTION, formatBytes, formatSpeed, clampPercent, BackupProgress },
     }
   },
 })

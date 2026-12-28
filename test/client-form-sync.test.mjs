@@ -129,7 +129,7 @@ const namespace = {
 const registered = []
 const fakeCtx = {
   inject(deps, cb) {
-    if (Array.isArray(deps) && deps.includes('remote.dshBackup')) {
+    if (Array.isArray(deps) && (deps.includes('remote:dshBackup') || deps.includes('remote.dshBackup'))) {
       return cb({ effect() {}, remote: { dshBackup: namespace } })
     }
     return cb({ effect() {}, locale: undefined })

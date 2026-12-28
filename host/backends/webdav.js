@@ -9,6 +9,8 @@
  * All network calls go through an injected `fetchImpl`.
  */
 
+import { uploadBody } from './upload-progress.js'
+
 function fail(code, message) {
   const err = new Error(message)
   err.code = code
@@ -99,8 +101,9 @@ export function createWebDavBackend({ baseUrl, username, password, pathPrefix = 
     },
 
     /** Upload archive bytes. */
-    async put(relPath, buf) {
-      const response = await request('PUT', relPath, buf, { 'Content-Type': 'application/octet-stream' })
+    async put(relPath, buf, onProgress) {
+      const { body, init } = uploadBody(buf, onProgress)
+      const response = await request('PUT', relPath, body, { 'Content-Type': 'application/octet-stream', ...init })
       await okOrThrow(response, `PUT ${relPath}`)
     },
 

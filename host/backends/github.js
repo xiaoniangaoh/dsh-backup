@@ -6,6 +6,8 @@
  * passes the resolved GitHub token.
  */
 
+import { githubJsonStream } from './upload-progress.js'
+
 function fail(code, message) {
   const err = new Error(message)
   err.code = code
@@ -168,7 +170,33 @@ export function createGithubBackend({ token, owner, repo, branch } = {}, options
     },
 
     /** Put raw archive bytes at backups/<relPath>. */
-    async put(relPath, buf) {
+    async put(relPath, buf, onProgress) {
+      if (typeof onProgress === 'function') {
+        const stream = githubJsonStream(buf, {
+          message: `chore(dsh-backup): backup ${new Date().toISOString()}`,
+          branch: b,
+          onChunk: (bytes) => onProgress({ bytesDone: bytes, bytesTotal: null }),
+        })
+        const url = `${apiBase(owner, repo, { fetchImpl: options.fetchImpl })}/contents/${encodePath(`backups/${relPath}`)}`
+        const response = await options.fetchImpl(url, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'User-Agent': 'dsh-backup',
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+            duplex: 'half',
+          },
+          body: stream,
+        })
+        if (!response.ok) {
+          const status = response.status
+          const err = fail('network', `GitHub API HTTP ${status}.`)
+          err.status = status
+          throw err
+        }
+        await response.text()
+      }
       return putFile(token, owner, repo, `backups/${relPath}`, buf, b, `chore(dsh-backup): backup ${new Date().toISOString()}`, { fetchImpl: options.fetchImpl })
     },
 

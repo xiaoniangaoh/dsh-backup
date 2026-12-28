@@ -10,6 +10,8 @@
  * stubbed, so multipart construction is not exercised here.
  */
 
+import { uploadBody } from './upload-progress.js'
+
 function fail(code, message) {
   const err = new Error(message)
   err.code = code
@@ -77,11 +79,12 @@ export function createOpenListBackend({ baseUrl, token, pathPrefix = '' } = {}, 
 
     /** Upload archive bytes. Real OpenList put uses multipart/form-data; here we
      * delegate to fetchImpl so tests can stub it without touching the network. */
-    async put(relPath, buf) {
+    async put(relPath, buf, onProgress) {
+      const { body, init } = uploadBody(buf, onProgress)
       const response = await fetchImpl(`${base}/api/fs/put`, {
         method: 'POST',
-        headers: { Authorization: auth },
-        body: buf,
+        headers: { Authorization: auth, ...init },
+        body,
       })
       if (!response.ok) {
         const err = fail('network', `OpenList PUT failed: HTTP ${response.status}`)

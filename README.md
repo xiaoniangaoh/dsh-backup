@@ -86,6 +86,36 @@ backups/dsh-backup-<UTC>-<scopehash>-<manifesthash>.tar.gz
 - **SQLite WAL 提示：** 如果 DSH 有以 WAL 模式打开的 SQLite 数据库，`memory/` 快照可能捕获到检查点中途的状态。恢复后文件仍是一致的，但建议在 DSH 停止或空闲时恢复。
 - **脱敏：** 尽力而为、按结构键名判断。`path`、`backfillPaths`、`defaultMaxTokens`、`tokenSaver` 及类似字段不会被脱敏。
 
+## 备份进度
+
+备份执行时，`runBackup()` 按阶段上报进度，快照通过远程 `state()` 的 `progress` 字段暴露：
+
+```
+starting → collecting → packing → compressing → uploading → retention → done / failed
+```
+
+快照字段：
+
+| 字段 | 含义 |
+|------|------|
+| `phase` | 当前阶段：starting、collecting、packing、compressing、uploading、retention、done、failed |
+| `percent` | 完成百分比（0..100） |
+| `filesDone` / `filesTotal` | 已收集 / 总文件数 |
+| `packageSize` | 归档包大小（字节） |
+| `uploadedBytes` / `uploadTotalBytes` | 已上传 / 总上传字节；本地后端为 null |
+| `uploadSpeedBps` | 每秒字节数 |
+| `backend` / `cloud` | 后端 id 与是否为云后端 |
+| `message` | 提示信息（失败时为错误信息） |
+
+**诚实说明：**
+
+- 速率衡量的是交给传输层的字节数（暂存路径），不是链路级吞吐量；Node 的 fetch 不会暴露已到达对端的字节数。
+- 归档在上传开始前已全部缓存在内存中。
+- 本地后端不显示上传总量与速度（`uploadTotalBytes` 为 null），云后端（GitHub、WebDAV、OneDrive、OpenList）会显示。
+- 归档导出后端（archive）是单点上报，因为 `createTarGz` 是同步的。
+
+**流式上传：** GitHub 把 JSON 体作为流发送（base64 内容，contents API）；WebDAV、OneDrive、OpenList 流式发送归档体。不传 `onProgress` 回调时，原 Buffer 体保持不变。
+
 ## 远程 API（Typert）
 
 | 方法 | 参数 | 结果 |

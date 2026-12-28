@@ -29,14 +29,21 @@ function fail(code, message) {
  *
  * Returns { outputPath, packageSha, fileCount, totalSize, manifestSha }.
  */
-export async function exportArchive(packed, scopes, outputPath, manifestOverride) {
+export async function exportArchive(packed, scopes, outputPath, manifestOverride, options = {}) {
   if (!packed || !Array.isArray(packed)) throw fail('invalid_config', 'packed files must be an array.')
   const manifest = manifestOverride || buildManifest(packed, scopes)
   const manifestSha = crypto.createHash('sha256').update(Buffer.from(JSON.stringify(manifest, null, 2), 'utf8')).digest('hex')
   const gz = await createTarGz(packed, manifest)
   const abs = path.resolve(outputPath)
   fs.mkdirSync(path.dirname(abs), { recursive: true })
-  fs.writeFileSync(abs, gz)
+  if (typeof options.onProgress === 'function') {
+    // createTarGz is fully synchronous; report completion once the archive is
+    // written so the caller can advance the progress bar.
+    fs.writeFileSync(abs, gz)
+    options.onProgress(gz.length, gz.length)
+  } else {
+    fs.writeFileSync(abs, gz)
+  }
   const packageSha = crypto.createHash('sha256').update(gz).digest('hex')
   const totalSize = packed.reduce((sum, f) => sum + (f.size || 0), 0)
   return {

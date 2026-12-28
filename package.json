@@ -34,6 +34,7 @@
     "host/backends/github.js",
     "host/backends/local.js",
     "host/backends/archive-export.js",
+    "host/backends/upload-progress.js",
     "host/backends/webdav.js",
     "host/backends/s3.js",
     "host/backends/onedrive.js",
@@ -49,7 +50,7 @@
     "LICENSE"
   ],
   "engines": {
-    "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+    "dsh": ">=0.3.0-rc.4 <0.4.0"
   },
   "dsh": {
     "bundle": {

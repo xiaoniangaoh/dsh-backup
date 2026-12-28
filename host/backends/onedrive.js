@@ -15,6 +15,8 @@
  * All network calls go through an injected `fetchImpl`.
  */
 
+import { uploadBody } from './upload-progress.js'
+
 function fail(code, message) {
   const err = new Error(message)
   err.code = code
@@ -101,11 +103,12 @@ export function createOneDriveBackend({ baseUrl = 'https://graph.microsoft.com/v
     },
 
     /** Upload archive bytes via simple PUT to the item content endpoint. */
-    async put(relPath, buf) {
+    async put(relPath, buf, onProgress) {
+      const { body, init } = uploadBody(buf, onProgress)
       const response = await fetchImpl(`${itemUrl(relPath)}:/content`, {
         method: 'PUT',
-        headers: { Authorization: auth, 'Content-Type': 'application/octet-stream', '@microsoft.graph.conflictBehavior': 'replace' },
-        body: buf,
+        headers: { Authorization: auth, 'Content-Type': 'application/octet-stream', '@microsoft.graph.conflictBehavior': 'replace', ...init },
+        body,
       })
       if (!response.ok) {
         const err = fail('network', `OneDrive PUT ${relPath} failed: HTTP ${response.status}`)

@@ -42,7 +42,7 @@ assert.ok(mod.__test, 'factory returns __test helpers')
 const registered = []
 const fakeCtx = {
   inject(deps, cb) {
-    if (Array.isArray(deps) && deps.includes('remote.dshBackup')) {
+    if (Array.isArray(deps) && (deps.includes('remote:dshBackup') || deps.includes('remote.dshBackup'))) {
       return cb({ effect() {}, remote: { dshBackup: {} } })
     }
     return cb({ effect() {}, locale: undefined })
