@@ -1,6 +1,6 @@
 {
   "name": "dsh-backup",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Back up and restore DeepSeek Harness data (memory, config, plugins, settings). Local directory is the default; GitHub upload, archive export, WebDAV, S3, OneDrive and OpenList are optional targets.",
   "icon": "./icon.svg",
   "type": "module",
