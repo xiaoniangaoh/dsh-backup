@@ -14,6 +14,7 @@ import test from 'node:test'
 import { createWebDavBackend } from '../host/backends/webdav.js'
 import { createOneDriveBackend } from '../host/backends/onedrive.js'
 import { createOpenListBackend } from '../host/backends/openlist.js'
+import { createGithubBackend } from '../host/backends/github.js'
 import { uploadBody } from '../host/backends/upload-progress.js'
 
 const GZ = Buffer.from('tar-gz-bytes-for-test')
@@ -108,4 +109,17 @@ test('a put without a progress callback stays a plain Buffer body', async () => 
   await webdav.put('a.tar.gz', GZ)
   assert.strictEqual(captured[0].init.body, GZ, 'no progress callback sends the original Buffer')
   assert.ok(!Object.prototype.hasOwnProperty.call(captured[0].init, 'duplex'), 'Buffer body needs no duplex')
+})
+
+test('github put passes duplex to fetch and keeps it out of headers', async () => {
+  const captured = []
+  const backend = createGithubBackend(
+    { token: 't', owner: 'o', repo: 'r', branch: 'main' },
+    { fetchImpl: makeFetch(captured) },
+  )
+  await backend.put('a.tar.gz', GZ, () => {})
+  assert.strictEqual(captured.length, 1, 'one PUT issued (no fallback duplicate)')
+  assertDuplexAtTopLevel(captured[0].init, 'github')
+  assert.strictEqual(captured[0].init.headers['Content-Type'], 'application/json')
+  assert.strictEqual(captured[0].init.duplex, 'half')
 })

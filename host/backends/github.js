@@ -177,18 +177,28 @@ export function createGithubBackend({ token, owner, repo, branch } = {}, options
           branch: b,
           onChunk: (bytes) => onProgress({ bytesDone: bytes, bytesTotal: null }),
         })
-        const url = `${apiBase(owner, repo, { fetchImpl: options.fetchImpl })}/contents/${encodePath(`backups/${relPath}`)}`
-        const response = await options.fetchImpl(url, {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'User-Agent': 'dsh-backup',
-            Accept: 'application/vnd.github+json',
-            'Content-Type': 'application/json',
+        const fetchImpl = options.fetchImpl || (typeof fetch === 'function' ? fetch : undefined)
+        if (typeof fetchImpl !== 'function') throw fail('network', 'fetch is not available in this runtime.')
+        const url = `${apiBase(owner, repo, options)}/contents/${encodePath(`backups/${relPath}`)}`
+        let response
+        try {
+          response = await fetchImpl(url, {
+            method: 'PUT',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'User-Agent': 'dsh-backup',
+              Accept: 'application/vnd.github+json',
+              'Content-Type': 'application/json',
+            },
+            // Node's fetch requires duplex at the top level when the body is a
+            // stream; putting it inside headers silently drops it and the
+            // request fails with "RequestInit: duplex option is required".
             duplex: 'half',
-          },
-          body: stream,
-        })
+            body: stream,
+          })
+        } catch (err) {
+          throw fail('network', `Network error while contacting GitHub: ${safeMessage(err, token)}`)
+        }
         if (!response.ok) {
           const status = response.status
           const err = fail('network', `GitHub API HTTP ${status}.`)
@@ -196,6 +206,7 @@ export function createGithubBackend({ token, owner, repo, branch } = {}, options
           throw err
         }
         await response.text()
+        return
       }
       return putFile(token, owner, repo, `backups/${relPath}`, buf, b, `chore(dsh-backup): backup ${new Date().toISOString()}`, { fetchImpl: options.fetchImpl })
     },
